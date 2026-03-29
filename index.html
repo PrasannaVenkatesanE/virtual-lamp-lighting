@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Oil Lamp Lighting</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: black;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: Georgia, serif;
+        }
+
+        .scene {
+            position: relative;
+            width: 380px;
+            /* slightly wider so outer flames aren't clipped */
+            height: 580px;
+            user-select: none;
+        }
+
+        /* ── Lamp image ── */
+        .lamp-container {
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 0;
+            /* sits ABOVE back flames, BELOW front flames */
+        }
+
+        .lamp-img {
+            height: 500px;
+        }
+
+        /* slightly larger so wicks are better visible */
+
+        /* ── Wick flames ──
+   All flames are tiny SVG divs.
+   z-index 2 = behind lamp (back wicks)
+   z-index 4 = in front of lamp (left/right/front wicks)
+*/
+        .wick-flame {
+            position: absolute;
+            width: 20px;
+            height: 44px;
+            opacity: 0;
+            transform: translateX(-50%);
+            transform-origin: bottom center;
+            transition: opacity 0.5s ease;
+            pointer-events: none;
+        }
+
+        .wick-flame .outer {
+            fill: url(#gradOuter);
+        }
+
+        .wick-flame .inner {
+            fill: url(#gradInner);
+        }
+
+        .wick-flame.active {
+            opacity: 1;
+            animation: flicker 0.28s infinite ease-in-out alternate;
+        }
+
+        @keyframes flicker {
+            from {
+                transform: translateX(-50%) scaleY(1) scaleX(1);
+            }
+
+            to {
+                transform: translateX(-50%) scaleY(1.09) scaleX(0.91);
+            }
+        }
+
+        /* z layers */
+        .flame-back {
+            z-index: 2;
+        }
+
+        /* back-left, back-right  — behind lamp image */
+        .flame-front {
+            z-index: 4;
+        }
+
+        /* left, right, front-left, front-right — above lamp */
+
+        /* ── Wick glow ── */
+        .wick-glow {
+            position: absolute;
+            width: 60px;
+            height: 80px;
+            opacity: 0;
+            transform: translateX(-50%);
+            background: radial-gradient(ellipse at center,
+                    rgba(255, 160, 0, 0.40) 0%,
+                    rgba(255, 100, 0, 0.12) 40%,
+                    transparent 70%);
+            transition: opacity 0.6s ease;
+            pointer-events: none;
+        }
+
+        .glow-back {
+            z-index: 1;
+        }
+
+        .glow-front {
+            z-index: 4;
+        }
+
+        .wick-glow.active {
+            opacity: 1;
+        }
+
+        /* ambient glow */
+        .lamp-ambient {
+            position: absolute;
+            bottom: 210px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 300px;
+            height: 240px;
+            background: radial-gradient(ellipse at 50% 60%,
+                    rgba(255, 140, 0, 0.16) 0%,
+                    rgba(255, 80, 0, 0.05) 50%,
+                    transparent 70%);
+            opacity: 0;
+            transition: opacity 1.4s ease;
+            z-index: 0;
+            pointer-events: none;
+            border-radius: 50%;
+        }
+
+        .lamp-ambient.active {
+            opacity: 1;
+        }
+
+        /* ── Canvas for matchstick ── */
+        #matchCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 380px;
+            height: 580px;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        /* ── Instruction ── */
+        .instruction {
+            position: absolute;
+            top: 16px;
+            width: 100%;
+            text-align: center;
+            color: rgba(200, 160, 80, 0.7);
+            font-size: 13px;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            z-index: 20;
+            transition: opacity 0.8s ease;
+        }
+
+        .instruction.hidden {
+            opacity: 0;
+        }
+
+        /* done message */
+        .done-msg {
+            position: absolute;
+            bottom: 18px;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 210, 80, 0);
+            font-size: 13px;
+            letter-spacing: 0.15em;
+            z-index: 20;
+            pointer-events: none;
+            transition: color 1s ease;
+        }
+
+        .done-msg.show {
+            color: rgba(255, 210, 80, 0.8);
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- SVG gradient defs — kept exactly as original -->
+    <svg width="0" height="0" style="position:absolute">
+        <defs>
+            <radialGradient id="gradOuter" cx="50%" cy="70%" r="50%">
+                <stop offset="0%" stop-color="#ffcc80" />
+                <stop offset="55%" stop-color="#ff6f00" />
+                <stop offset="100%" stop-color="transparent" />
+            </radialGradient>
+            <radialGradient id="gradInner" cx="50%" cy="60%" r="50%">
+                <stop offset="0%" stop-color="#ffffff" />
+                <stop offset="60%" stop-color="#ffe082" />
+                <stop offset="100%" stop-color="transparent" />
+            </radialGradient>
+        </defs>
+    </svg>
+
+    <div class="scene" id="scene">
+        <div class="instruction" id="hint"></div>
+        <div class="done-msg" id="doneMsg"></div>
+
+        <!-- ambient glow -->
+        <div class="lamp-ambient" id="ambient"></div>
+
+        <!--
+      Z-LAYER PLAN
+      ─────────────────────────────────────────────────
+      z:1  glow-back   — glow blobs for back wicks
+      z:2  flame-back  — back-left & back-right flames  ← BEHIND lamp image
+      z:3  lamp image                                   ← LAMP
+      z:4  flame-front — left, right, front flames      ← IN FRONT OF lamp image
+      ─────────────────────────────────────────────────
+
+      Scene size: 380 × 580
+      Lamp height: 500px  → scale = 500/1536 = 0.3255
+      Lamp display width  = 1024 × 0.3255 = 333.3px
+      Lamp left edge in scene = 190 - 333.3/2 = 23.3px
+      Lamp top  in scene = 580 - 500 = 80px
+
+      Dish rim in original image (1024×1536):
+        center ≈ x=512, y=572
+        rim radius x ≈ 133px,  rim radius y ≈ 37px (perspective compression)
+
+      6 wick positions (scene coords, CSS left / bottom):
+        back-left:   left=159  bottom=328   (behind lamp → z:2)
+        back-right:  left=201  bottom=328   (behind lamp → z:2)
+        left:        left=136  bottom=314   (original left  wick position)
+        right:       left=223  bottom=314   (original right wick position)
+        front-left:  left=159  bottom=300   (in front → z:4)
+        front-right: left=201  bottom=300   (in front → z:4)
+    -->
+
+        <div id="flame0" class="wick-flame flame-back " style="left:159px; bottom:320px;">
+            <svg viewBox="0 0 20 40">
+                <path class="outer" d="M10 2C14 10,18 20,10 38C2 20,6 10,10 2Z"></path>
+                <ellipse class="inner" cx="10" cy="22" rx="3" ry="9"></ellipse>
+            </svg>
+        </div>
+        <div id="flame1" class="wick-flame flame-back " style="left:211px; bottom:320px;">
+            <svg viewBox="0 0 20 40">
+                <path class="outer" d="M10 2C14 10,18 20,10 38C2 20,6 10,10 2Z"></path>
+                <ellipse class="inner" cx="10" cy="22" rx="3" ry="9"></ellipse>
+            </svg>
+        </div>
+        <div id="glow0" class="wick-glow glow-back" style="left:159px; bottom:320px;"></div>
+        <div id="glow1" class="wick-glow glow-back" style="left:201px; bottom:318px;"></div>
+
+        <!-- Lamp image (z:3) -->
+        <div class="lamp-container">
+            <img src="lamp.png" class="lamp-img" alt="oil lamp">
+        </div>
+
+        <!-- FRONT wicks (z:4 — above lamp) -->
+        <!-- left & right (original positions, scaled for new scene size) -->
+        <div id="flame2" class="wick-flame flame-front " style="left:136px; bottom:314px;">
+            <svg viewBox="0 0 20 40">
+                <path class="outer" d="M10 2C14 10,18 20,10 38C2 20,6 10,10 2Z"></path>
+                <ellipse class="inner" cx="10" cy="22" rx="3" ry="9"></ellipse>
+            </svg>
+        </div>
+        <div id="flame3" class="wick-flame flame-front " style="left:245px; bottom:314px;">
+            <svg viewBox="0 0 20 40">
+                <path class="outer" d="M10 2C14 10,18 20,10 38C2 20,6 10,10 2Z"></path>
+                <ellipse class="inner" cx="10" cy="22" rx="3" ry="9"></ellipse>
+            </svg>
+        </div>
+        <!-- front-left & front-right -->
+        <div id="flame4" class="wick-flame flame-front " style="left:170px; bottom:310px;">
+            <svg viewBox="0 0 20 40">
+                <path class="outer" d="M10 2C14 10,18 20,10 38C2 20,6 10,10 2Z"></path>
+                <ellipse class="inner" cx="10" cy="22" rx="3" ry="9"></ellipse>
+            </svg>
+        </div>
+        <div id="flame5" class="wick-flame flame-front " style="left:208px; bottom:310px;">
+            <svg viewBox="0 0 20 40">
+                <path class="outer" d="M10 2C14 10,18 20,10 38C2 20,6 10,10 2Z"></path>
+                <ellipse class="inner" cx="10" cy="22" rx="3" ry="9"></ellipse>
+            </svg>
+        </div>
+        <div id="glow2" class="wick-glow glow-front" style="left:136px; bottom:304px;"></div>
+        <div id="glow3" class="wick-glow glow-front" style="left:223px; bottom:304px;"></div>
+        <div id="glow4" class="wick-glow glow-front" style="left:159px; bottom:290px;"></div>
+        <div id="glow5" class="wick-glow glow-front" style="left:201px; bottom:290px;"></div>
+
+        <!-- Canvas for matchstick — always on top -->
+        <canvas id="matchCanvas" width="380" height="580"></canvas>
+    </div>
+
+    <script>
+        /* ─────────────────────────────────────────────
+           CONFIG  (kept identical to original, adjusted for 380×580 scene)
+        ───────────────────────────────────────────── */
+        const SCENE_W = 380, SCENE_H = 580;
+
+        // 6 wick tip positions in scene coords (canvas top-left origin)
+        // Lighting order: back-left → back-right → left → right → front-left → front-right
+        const WICKS = [
+            { id: 0, x: 159, y: SCENE_H - 328 },  // back-left
+            { id: 1, x: 201, y: SCENE_H - 328 },  // back-right
+            { id: 2, x: 136, y: SCENE_H - 314 },  // left
+            { id: 3, x: 223, y: SCENE_H - 314 },  // right
+            { id: 4, x: 159, y: SCENE_H - 300 },  // front-left
+            { id: 5, x: 201, y: SCENE_H - 300 },  // front-right
+        ];
+
+        const MATCH_LEN = 115;
+        const HEAD_R = 6;
+        const ENTRY = { x: SCENE_W + 30, y: SCENE_H + 40 };
+
+        /* ─────────────────────────────────────────────
+           STATE
+        ───────────────────────────────────────────── */
+        const canvas = document.getElementById('matchCanvas');
+        const ctx = canvas.getContext('2d');
+
+        let step = 0;       // how many wicks lit so far
+        let animating = false;   // match animation in progress
+        let burning = false;
+
+        let particles = [];
+        let sparkles = [];
+
+        /* ─────────────────────────────────────────────
+           EASING / LERP  — identical to original
+        ───────────────────────────────────────────── */
+        function easeInOut(t) { return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t; }
+        function lerp(a, b, t) { return a + (b - a) * t; }
+
+        /* ─────────────────────────────────────────────
+           MATCHSTICK DRAW  — identical to original
+        ───────────────────────────────────────────── */
+        function drawMatch(tx, ty, angle) {
+            const tailX = tx + Math.cos(angle + Math.PI) * MATCH_LEN;
+            const tailY = ty + Math.sin(angle + Math.PI) * MATCH_LEN;
+
+            ctx.save();
+
+            const grad = ctx.createLinearGradient(tailX, tailY, tx, ty);
+            grad.addColorStop(0, '#8B5E3C');
+            grad.addColorStop(0.3, '#C8915A');
+            grad.addColorStop(0.55, '#DDA878');
+            grad.addColorStop(0.7, '#C8915A');
+            grad.addColorStop(1, '#7A4F2A');
+
+            ctx.translate(tailX, tailY);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.moveTo(0, -3.5);
+            ctx.lineTo(MATCH_LEN - 14, -2.5);
+            ctx.lineTo(MATCH_LEN - 14, 2.5);
+            ctx.lineTo(0, 3.5);
+            ctx.closePath();
+            ctx.fillStyle = grad;
+            ctx.fill();
+
+            ctx.globalAlpha = 0.18;
+            ctx.strokeStyle = '#5a3010';
+            ctx.lineWidth = 0.5;
+            for (let i = 8; i < MATCH_LEN - 14; i += 14) {
+                ctx.beginPath();
+                ctx.moveTo(i, -2.5);
+                ctx.lineTo(i + 6, 2.5);
+                ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+
+            const charLen = burning ? 18 : 0;
+            if (charLen > 0) {
+                const charGrad = ctx.createLinearGradient(MATCH_LEN - 14, 0, MATCH_LEN - 14 + charLen, 0);
+                charGrad.addColorStop(0, '#C8915A');
+                charGrad.addColorStop(0.4, '#5a3010');
+                charGrad.addColorStop(1, '#1a0800');
+                ctx.beginPath();
+                ctx.moveTo(MATCH_LEN - 14, -2.5);
+                ctx.lineTo(MATCH_LEN - 14 + charLen, -1.5);
+                ctx.lineTo(MATCH_LEN - 14 + charLen, 1.5);
+                ctx.lineTo(MATCH_LEN - 14, 2.5);
+                ctx.closePath();
+                ctx.fillStyle = charGrad;
+                ctx.fill();
+            }
+
+            const hx = MATCH_LEN + HEAD_R * 0.6;
+            const headGrad = ctx.createRadialGradient(hx + 1, -1, 0.5, hx, 0, HEAD_R + 1);
+            headGrad.addColorStop(0, '#ff6a00');
+            headGrad.addColorStop(0.35, '#cc2200');
+            headGrad.addColorStop(0.7, '#8b1500');
+            headGrad.addColorStop(1, '#4a0800');
+
+            ctx.beginPath();
+            ctx.ellipse(hx, 0, HEAD_R + 1, HEAD_R, 0, 0, Math.PI * 2);
+            ctx.fillStyle = headGrad;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.ellipse(hx - 1, -2, 2.5, 1.5, -0.4, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255,180,120,0.45)';
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        /* ─────────────────────────────────────────────
+           FIRE PARTICLES  — identical to original
+        ───────────────────────────────────────────── */
+        function spawnParticles(tx, ty) {
+            for (let i = 0; i < 3; i++) {
+                const speed = 0.4 + Math.random() * 0.7;
+                const angle = -Math.PI / 2 + (Math.random() - 0.5) * 0.9;
+                particles.push({
+                    x: tx + (Math.random() - 0.5) * 4,
+                    y: ty,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1,
+                    decay: 0.025 + Math.random() * 0.025,
+                    size: 3 + Math.random() * 4,
+                    hot: Math.random() > 0.4
+                });
+            }
+            if (Math.random() < 0.3) {
+                sparkles.push({
+                    x: tx + (Math.random() - 0.5) * 6,
+                    y: ty - 2,
+                    vx: (Math.random() - 0.5) * 2,
+                    vy: -(1 + Math.random() * 2),
+                    life: 1,
+                    decay: 0.06 + Math.random() * 0.06
+                });
+            }
+        }
+
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vx *= 0.97;
+                p.vy = p.vy * 0.97 - 0.04;
+                p.size *= 0.97;
+                p.life -= p.decay;
+                if (p.life <= 0) { particles.splice(i, 1); continue; }
+                const t = 1 - p.life;
+                let r, g, b;
+                if (p.hot) {
+                    r = 255; g = Math.max(0, Math.round(lerp(240, 60, t))); b = Math.max(0, Math.round(lerp(180, 0, t)));
+                } else {
+                    r = 255; g = Math.max(0, Math.round(lerp(140, 20, t))); b = 0;
+                }
+                const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
+                grad.addColorStop(0, `rgba(${r},${g},${b},${p.life * 0.9})`);
+                grad.addColorStop(0.5, `rgba(${r},${Math.max(0, g - 40)},0,${p.life * 0.5})`);
+                grad.addColorStop(1, 'rgba(180,40,0,0)');
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fillStyle = grad;
+                ctx.fill();
+            }
+            for (let i = sparkles.length - 1; i >= 0; i--) {
+                const s = sparkles[i];
+                s.x += s.vx; s.y += s.vy; s.vy += 0.05; s.life -= s.decay;
+                if (s.life <= 0) { sparkles.splice(i, 1); continue; }
+                ctx.save();
+                ctx.globalAlpha = s.life;
+                ctx.fillStyle = `hsl(${lerp(50, 10, 1 - s.life)}, 100%, 70%)`;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, 1.2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        /* ─────────────────────────────────────────────
+           GLOW AROUND MATCH TIP  — identical to original
+        ───────────────────────────────────────────── */
+        function drawMatchGlow(tx, ty) {
+            const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, 28);
+            g.addColorStop(0, 'rgba(255,200,60,0.30)');
+            g.addColorStop(0.4, 'rgba(255,100,0,0.12)');
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.beginPath();
+            ctx.arc(tx, ty, 28, 0, Math.PI * 2);
+            ctx.fillStyle = g;
+            ctx.fill();
+        }
+
+        /* ─────────────────────────────────────────────
+           PER-WICK ANIMATION
+           Each click triggers ONE match journey: ENTRY → wick → EXIT
+        ───────────────────────────────────────────── */
+        function lightWick(wickIndex, onDone) {
+            burning = true;
+            const wick = WICKS[wickIndex];
+
+            // Waypoints for this wick
+            const WP_ENTRY = { x: SCENE_W + 50, y: SCENE_H + 20 };
+            const WP_PRE = { x: SCENE_W * 0.65, y: SCENE_H - 210 };
+            const WP_WICK = { x: wick.x, y: wick.y + 2 };
+            const WP_EXIT = { x: -40, y: SCENE_H - 80 };
+
+            // Timeline (seconds)
+            const T_ENTER = 0.9;
+            const T_LIGHT = 1.7;
+            const T_EXIT = 2.5;
+
+            let startTime = null;
+            let soundPlayed = false;
+
+            function frame(ts) {
+                if (!startTime) startTime = ts;
+                const t = (ts - startTime) / 1000;
+
+                ctx.clearRect(0, 0, SCENE_W, SCENE_H);
+
+                // tip position
+                let pos;
+                if (t < T_ENTER) {
+                    const p = easeInOut(t / T_ENTER);
+                    pos = { x: lerp(WP_ENTRY.x, WP_PRE.x, p), y: lerp(WP_ENTRY.y, WP_PRE.y, p) };
+                } else if (t < T_LIGHT) {
+                    const p = easeInOut((t - T_ENTER) / (T_LIGHT - T_ENTER));
+                    pos = { x: lerp(WP_PRE.x, WP_WICK.x, p), y: lerp(WP_PRE.y, WP_WICK.y, p) };
+                } else if (t < T_EXIT) {
+                    const p = easeInOut((t - T_LIGHT) / (T_EXIT - T_LIGHT));
+                    pos = { x: lerp(WP_WICK.x, WP_EXIT.x, p), y: lerp(WP_WICK.y, WP_EXIT.y, p) };
+                } else {
+                    pos = { ...WP_EXIT };
+                }
+
+                // angle: tilt from entry direction toward wick, then back out
+                let angle;
+                if (t < T_ENTER) {
+                    angle = Math.atan2(-1, -1.2);
+                } else if (t < T_LIGHT) {
+                    const p = (t - T_ENTER) / (T_LIGHT - T_ENTER);
+                    angle = lerp(Math.atan2(-1, -1.2), Math.atan2(-0.6, -1), easeInOut(p));
+                } else {
+                    angle = Math.atan2(-0.5, 0.8);
+                }
+
+                const inScene = pos.x < SCENE_W + 20 && pos.x > -20 && pos.y < SCENE_H + 20 && pos.y > -20;
+
+                if (inScene) {
+                    drawMatchGlow(pos.x, pos.y);
+                    spawnParticles(pos.x, pos.y);
+                }
+                updateParticles();
+                if (inScene || t < T_EXIT) drawMatch(pos.x, pos.y, angle);
+
+                // Light the wick exactly when match reaches it
+                if (t >= T_LIGHT) {
+                    if (!soundPlayed) {
+                        new Audio('fire.mp3').play().catch(e => console.error("Audio play failed:", e));
+                        soundPlayed = true;
+                    }
+                    document.getElementById('flame' + wickIndex).classList.add('active');
+                    document.getElementById('glow' + wickIndex).classList.add('active');
+                }
+
+                if (t < T_EXIT + 0.4) {
+                    requestAnimationFrame(frame);
+                } else {
+                    ctx.clearRect(0, 0, SCENE_W, SCENE_H);
+                    burning = false;
+                    onDone();
+                }
+            }
+
+            requestAnimationFrame(frame);
+        }
+
+        /* ─────────────────────────────────────────────
+           TRIGGER  — one wick per click
+        ───────────────────────────────────────────── */
+        function updateHint() {
+            const hint = document.getElementById('hint');
+            if (step === 0) {
+                hint.textContent = 'Click or press Space  (0 / 6 lit)';
+                hint.classList.remove('hidden');
+            } else if (step < WICKS.length) {
+                hint.textContent = `Click or press Space  (${step} / 6 lit)`;
+                hint.classList.remove('hidden');
+            } else {
+                hint.classList.add('hidden');
+                document.getElementById('doneMsg').classList.add('show');
+                document.getElementById('ambient').classList.add('active');
+            }
+        }
+
+        function trigger() {
+            if (animating || step >= WICKS.length) return;
+            animating = true;
+            document.getElementById('hint').classList.add('hidden');
+
+            lightWick(step, () => {
+                step++;
+                animating = false;
+                // updateHint();
+            });
+        }
+
+        document.addEventListener('click', trigger);
+        document.addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); trigger(); } });
+
+        // updateHint();
+    </script>
+</body>
+
+</html>
